@@ -23,6 +23,10 @@ growing a single catch-all file.
 - `logserver/alerts.py` owns alert rules, batching, Telegram delivery, and the
   persistent delivery queue.
 - `logserver/message_template.py` implements conditional templates.
+- `logserver/monitoring.py`, `logserver/monitoring_store.py`, and `logserver/ping.py`
+  schedule ICMP probes, persist device state, and detect availability changes.
+- `logserver/notification.py` shares transactional delivery insertion and alert
+  time formatting between log alerts and device monitoring.
 - `logserver/ipintel.py` and `logserver/ipcache.py` own external IP lookups and
   their persistent cache.
 - `logserver/static/` contains the dependency-free HTML/CSS/JavaScript pages.

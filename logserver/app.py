@@ -10,6 +10,8 @@ from .config import Settings
 from .database import LogDatabase
 from .events import EventBroker
 from .http import LogHTTPServer
+from .monitoring import DeviceMonitor
+from .monitoring_store import MonitorRepository
 from .service import LogService
 from .syslog import SyslogTCPServer, SyslogUDPServer
 from .tls import prepare_server_context
@@ -49,6 +51,7 @@ def run(
     alerts = AlertDispatcher(database, alert_repository, timezone_name=settings.timezone)
     alerts.start()
     service = LogService(database, EventBroker(), alerts)
+    monitor = DeviceMonitor(MonitorRepository(database.path), service, timezone_name=settings.timezone)
     http_server = LogHTTPServer((settings.http_host, settings.http_port), service, settings)
     servers: list[tuple[str, SyslogUDPServer | SyslogTCPServer]] = []
     if enable_udp:
@@ -98,11 +101,13 @@ def run(
     print(f"Web UI and HTTP API listening on http://{settings.http_host}:{settings.http_port}")
     print(f"SQLite database: {settings.database_path}")
     try:
+        monitor.start()
         http_server.serve_forever()
     except KeyboardInterrupt:
         print("Stopping LogServer")
     finally:
         http_server.server_close()
+        monitor.stop()
         alerts.stop()
         for _description, server in servers:
             server.shutdown()

@@ -115,6 +115,31 @@ class HTTPIntegrationTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "abuse_filter")
 
+    def test_device_monitor_crud_and_static_page(self):
+        response = urllib.request.urlopen(self.base_url + "/devices", timeout=2)
+        self.assertIn(b"Network availability", response.read())
+        payload = {"name": "Printer", "address": "192.168.88.5", "interval_seconds": 10,
+                   "additional_chat_ids": ["-1002"]}
+        status, device = self.request("/api/admin/devices", method="POST", payload=payload)
+        self.assertEqual(status, 201)
+        self.assertEqual(device["status"], "unknown")
+        self.assertTrue(device["enabled"])
+        self.assertEqual(device["additional_chat_ids"], ["-1002"])
+        path = f"/api/admin/devices/{device['id']}"
+        status, body = self.request("/api/admin/devices")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["items"][0]["id"], device["id"])
+        status, updated = self.request(path, method="PUT", payload={**payload, "enabled": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(updated["enabled"])
+        for bad in ({"address": "invalid"}, {"template": "{name.__class__}"}, {"interval_seconds": 0}):
+            status, body = self.request(path, method="PUT", payload={**payload, **bad})
+            self.assertEqual(status, 422)
+            self.assertEqual(body["error"]["code"], "validation")
+        self.assertEqual(self.request(path, method="DELETE")[0], 200)
+        self.assertEqual(self.request(path, method="DELETE")[0], 404)
+        self.assertEqual(self.request(path, method="PUT", payload=payload)[0], 404)
+
     def test_manual_ip_intelligence_lookup(self):
         self.server.ip_enricher = FakeIPEnricher(self.database.path)
 

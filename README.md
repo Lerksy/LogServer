@@ -425,6 +425,82 @@ to the internet; use an authenticated HTTPS reverse proxy if remote access is
 needed. The management endpoints are under `/api/admin/telegram`,
 `/api/admin/ip-services`, and `/api/admin/rules`.
 
+## Device availability monitoring
+
+Open **Devices** in the web console (or visit `/devices`) to monitor IP addresses
+on your local network. Add a device name and IPv4 or IPv6 address, then save it.
+Targets, confirmed states, and pending Telegram messages are stored in the same
+SQLite database and survive container updates and restarts.
+
+Each target has its own interval, reply timeout, and consecutive failure/success
+thresholds. Defaults are one ping every 30 seconds, a 2-second timeout, 3 missed
+replies to confirm offline, and 2 replies to confirm online. A successful reply
+resets the failure counter and vice versa. The first confirmed state establishes
+a silent baseline; subsequent changes generate one notification per transition.
+A device that stays offline does not repeatedly alert. Pausing/resuming a target
+or changing its address establishes a new baseline. Other edits keep its confirmed
+state but reset the consecutive counters.
+
+Select whether to notify about outages, recoveries, or both. Notifications use
+the bot token and primary destination saved on **Manage alerts**, with optional
+additional chat IDs per device. They share the log-alert delivery queue: failed
+messages are retried, persist across restarts, and keep their order for each chat.
+Deleting a target stops future checks; messages already queued are still sent.
+
+Device notification templates are plain text and accept these fields:
+
+| Field | Value |
+| --- | --- |
+| `{icon}` | Green circle for online, red circle for offline |
+| `{name}` | Configured device name |
+| `{address}` | Monitored IP address |
+| `{status}` | `online` or `offline` |
+| `{previous_status}` | Previous confirmed state |
+| `{time}` | Transition time in `LOGSERVER_TIMEZONE` |
+| `{latency_ms}` | Reply latency in milliseconds, or `N/A` for no reply |
+
+Use `{{` and `}}` for literal braces. Device templates do not use log batching
+markers or conditional blocks. A default message looks like:
+
+```text
+🔴 Kitchen access point is offline
+IP: 192.168.88.2
+Time: 08 Dec 2026 · 14:30:00
+```
+
+The Devices page refreshes state and probe/delivery errors every five seconds
+while preserving unsaved form edits. Ctrl+S (or Cmd+S) saves the device being
+edited. Confirmed states also appear in the live logs with topic `device-monitor`
+and transport `ping`. Existing log rules can match these entries; exclude
+`topic:device-monitor` from broad rules if this would duplicate a device alert.
+
+Probes run from the LogServer container, with up to eight devices checked
+concurrently. A device must allow ICMP echo requests; a ping failure indicates
+unreachability from this server, which may also be caused by network or firewall
+problems. Probe execution errors, such as missing permissions, are shown on the
+page and do not mark devices offline. IPv6 targets require working IPv6 routing
+in the container network.
+
+The Docker image includes `iputils-ping`; Compose allows the application group to
+use ICMP ping sockets with `net.ipv4.ping_group_range`. No extra listening ports
+or privileged container mode are needed. If running directly on Linux, install
+the system `ping` utility and allow the service user to use it. Rebuild the image
+with `docker compose up --build -d` after updating the source.
+
+Device configuration API (same trusted-LAN access model as alert management):
+
+- `GET /api/admin/devices` returns devices with their current state and runtime
+  information in `items`.
+- `POST /api/admin/devices` creates a target.
+- `PUT /api/admin/devices/{id}` replaces a target's configuration.
+- `DELETE /api/admin/devices/{id}` removes a target.
+
+Minimum create payload:
+
+```json
+{"name": "Kitchen access point", "address": "192.168.88.2"}
+```
+
 ## Tests
 
 The suite uses only the standard library:

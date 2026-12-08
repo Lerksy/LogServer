@@ -1,0 +1,22 @@
+.monitor-intro { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.monitor-intro h2 { color: var(--text-strong); margin: 5px 0 9px; font-size: 18px; }
+.monitor-intro p { max-width: 760px; margin: 0; color: var(--text-soft); font-size: 12px; line-height: 1.7; }
+.monitor-intro > a { flex-shrink: 0; }
+.notification-options { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; }
+.notification-options label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.notification-options input { accent-color: var(--accent); }
+.device-state { color: var(--muted); font-size: 10px; text-transform: uppercase; white-space: nowrap; }
+.device-state.online { color: var(--green); }
+.device-state.offline { color: var(--red); }
+.refresh-status { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 10px; border-top: 1px solid var(--line-soft); }
+.field a { color: var(--blue); }
+#runtime { white-space: pre-line; line-height: 1.7; overflow-wrap: anywhere; }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 720px) {
+  .monitor-intro { align-items: flex-start; flex-direction: column; gap: 14px; }
+  .manage-nav { gap: 12px; }
+  .back-link { font-size: 10px; }
+  .brand p { letter-spacing: .04em; font-size: 9px; }
+  .brand h1 { font-size: 16px; }
+  .brand-mark { display: none; }
+}

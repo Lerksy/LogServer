@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .models import LogInput, LogRecord, SEVERITIES_BY_URGENCY, utc_now
+from .monitoring_store import MonitorRepository
 from .search import compile_search
 
 
@@ -137,6 +138,7 @@ class LogDatabase:
                     ON ip_intel_cache(expires_at);
                 """
             )
+            MonitorRepository.initialize_schema(connection)
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(alert_rules)")}
             if "batch_window_seconds" not in columns:
                 connection.execute(

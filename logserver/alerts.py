@@ -25,6 +25,7 @@ from .message_template import (
     strip_conditional_directives,
 )
 from .models import LogRecord, utc_now
+from .notification import format_alert_time as _format_alert_time, insert_delivery
 from .search import SearchSyntaxError, compile_search
 
 
@@ -38,7 +39,6 @@ COUNTRY_FILTER_MODES = {"include", "exclude"}
 BATCH_BODY_MARKER = "[[body]]"
 BATCH_BODY_END_MARKER = "[[/body]]"
 BATCH_COUNT_TOKEN = "\ue000LOGSERVER_BATCH_COUNT\ue001"
-MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DELIVERY_RETRY_DELAYS = (5, 15, 60, 300, 900, 3600, 21_600, 86_400)
 
 
@@ -116,6 +116,7 @@ class AlertDeliveryRecipient:
     next_attempt_at: str
     created_at: str
     last_error: str | None = None
+    monitor_id: int | None = None
 
 
 class AlertRepository:
@@ -270,27 +271,8 @@ class AlertRepository:
         parse_mode: str,
         chat_ids: tuple[str, ...],
     ) -> int:
-        now = utc_now()
         with closing(self._connect()) as connection, connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO alert_delivery_outbox (
-                    rule_id, text, parse_mode, pending_chat_ids,
-                    attempts, next_attempt_at, created_at
-                ) VALUES (?, ?, ?, ?, 0, ?, ?)
-                """,
-                (rule_id, text, parse_mode, json.dumps(chat_ids), now, now),
-            )
-            delivery_id = int(cursor.lastrowid)
-            connection.executemany(
-                """
-                INSERT INTO alert_delivery_recipients (
-                    delivery_id, chat_id, attempts, next_attempt_at
-                ) VALUES (?, ?, 0, ?)
-                """,
-                ((delivery_id, chat_id, now) for chat_id in chat_ids),
-            )
-        return delivery_id
+            return insert_delivery(connection, rule_id, text, parse_mode, chat_ids)
 
     def list_delivery_queue_heads(self) -> list[AlertDeliveryRecipient]:
         with closing(self._connect()) as connection:
@@ -300,6 +282,7 @@ class AlertRepository:
                     recipient.id AS recipient_id,
                     recipient.delivery_id,
                     delivery.rule_id,
+                    delivery.monitor_id,
                     delivery.text,
                     delivery.parse_mode,
                     recipient.chat_id,
@@ -357,7 +340,7 @@ class AlertRepository:
         rule_id: int,
     ) -> None:
         parent = connection.execute(
-            "SELECT last_error FROM alert_delivery_outbox WHERE id = ?",
+            "SELECT last_error, monitor_id FROM alert_delivery_outbox WHERE id = ?",
             (delivery_id,),
         ).fetchone()
         if parent is None:
@@ -403,6 +386,11 @@ class AlertRepository:
                 "UPDATE alert_rules SET last_error = ? WHERE id = ?",
                 (pending_error["last_error"] if pending_error else None, rule_id),
             )
+            if parent["monitor_id"] is not None:
+                connection.execute(
+                    "UPDATE device_monitors SET last_error = ? WHERE id = ?",
+                    (error, parent["monitor_id"]),
+                )
             return
 
         connection.execute("DELETE FROM alert_delivery_outbox WHERE id = ?", (delivery_id,))
@@ -422,6 +410,17 @@ class AlertRepository:
             """,
             (utc_now(), pending["last_error"] if pending else None, rule_id),
         )
+        if parent["monitor_id"] is not None:
+            monitor_error = connection.execute(
+                "SELECT last_error FROM alert_delivery_outbox "
+                "WHERE monitor_id = ? AND last_error IS NOT NULL ORDER BY id LIMIT 1",
+                (parent["monitor_id"],),
+            ).fetchone()
+            connection.execute(
+                "UPDATE device_monitors SET last_sent_at = ?, last_error = ?, "
+                "sent_count = sent_count + 1 WHERE id = ?",
+                (utc_now(), monitor_error["last_error"] if monitor_error else None, parent["monitor_id"]),
+            )
 
     def pending_delivery_count(self, rule_id: int | None = None) -> int:
         sql = "SELECT COUNT(*) FROM alert_delivery_outbox"
@@ -475,6 +474,7 @@ class AlertRepository:
             next_attempt_at=row["next_attempt_at"],
             created_at=row["created_at"],
             last_error=row["last_error"],
+            monitor_id=row["monitor_id"],
         )
 
 
@@ -726,6 +726,11 @@ class _RenderedAlert:
         return text.replace(BATCH_COUNT_TOKEN, "1")
 
 
+@dataclass(frozen=True, slots=True)
+class _DeliveryWake:
+    chat_ids: tuple[str, ...]
+
+
 class AlertDispatcher:
     def __init__(
         self,
@@ -744,7 +749,7 @@ class AlertDispatcher:
             repository.path,
             twoip_token_getter=lambda: repository.get_ip_service_settings().twoip_token,
         ).lookup
-        self._queue: queue.Queue[LogRecord | None] = queue.Queue(maxsize=2000)
+        self._queue: queue.Queue[LogRecord | _DeliveryWake | None] = queue.Queue(maxsize=2000)
         self._thread: threading.Thread | None = None
         self._pending: dict[int, _PendingBatch] = {}
         self._retry_delays = retry_delays
@@ -779,6 +784,13 @@ class AlertDispatcher:
 
     def send_test(self) -> None:
         self.sender(self.repository.get_telegram_settings(), "✅ LogServer Telegram test", "")
+
+    def wake_deliveries(self, chat_ids: tuple[str, ...]) -> None:
+        """Wake the sole delivery worker after another producer queues a message."""
+        try:
+            self._queue.put_nowait(_DeliveryWake(chat_ids))
+        except queue.Full:
+            pass  # The persisted message is still picked up by normal retry polling.
 
     def process(self, record: LogRecord) -> None:
         active_rules = {rule.id: rule for rule in self.repository.list_rules(enabled_only=True)}
@@ -820,6 +832,9 @@ class AlertDispatcher:
             if record is None:
                 self.flush_all()
                 return
+            if isinstance(record, _DeliveryWake):
+                self._drain_outbox(force_chat_ids=record.chat_ids)
+                continue
             self.process(record)
             self._flush_due()
             self._retry_due()
@@ -1002,17 +1017,3 @@ def _escape_template_value(value: str, parse_mode: str) -> str:
     if parse_mode == "MarkdownV2":
         return re.sub(r"([_\*\[\]()~`>#+\-=|{}.!\\])", r"\\\1", value)
     return value
-
-
-def _format_alert_time(value: str, target_timezone: ZoneInfo) -> str:
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return value
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    parsed = parsed.astimezone(target_timezone)
-    return (
-        f"{parsed.day:02d} {MONTH_NAMES[parsed.month - 1]} {parsed.year}"
-        f" · {parsed.hour:02d}:{parsed.minute:02d}:{parsed.second:02d}"
-    )

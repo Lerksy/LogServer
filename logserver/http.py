@@ -24,6 +24,7 @@ from .config import Settings
 from .ipcache import ABUSE_FILTERS, IPCacheRepository
 from .ipintel import IPEnricher, IP_PROVIDERS, TWOIP_LANGUAGES
 from .models import SEVERITIES_BY_URGENCY
+from .monitoring_store import MonitorRepository, MonitorValidationError, validate_monitor
 from .search import SearchSyntaxError
 from .service import LogService
 from .validation import ValidationError, log_input_from_json
@@ -43,9 +44,14 @@ STATIC_FILES = {
     "/ip-intel.html": "ip-intel.html",
     "/ip-intel.js": "ip-intel.js",
     "/ip-intel.css": "ip-intel.css",
+    "/devices": "devices.html",
+    "/devices.html": "devices.html",
+    "/devices.js": "devices.js",
+    "/devices.css": "devices.css",
 }
 _INVALID_JSON = object()
 _RULE_PATH = re.compile(r"^/api/admin/rules/(\d+)$")
+_DEVICE_PATH = re.compile(r"^/api/admin/devices/(\d+)$")
 
 
 class LogHTTPServer(ThreadingHTTPServer):
@@ -57,6 +63,7 @@ class LogHTTPServer(ThreadingHTTPServer):
         self.log_service = service
         self.settings = settings
         self.alert_repository = AlertRepository(service.database.path)
+        self.monitor_repository = MonitorRepository(service.database.path)
         self.ip_cache_repository = IPCacheRepository(service.database.path)
         self.ip_enricher = IPEnricher(
             service.database.path,
@@ -103,6 +110,8 @@ class LogRequestHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"items": rules})
         elif parsed.path == "/api/admin/ip-intel":
             self._list_ip_intel(parse_qs(parsed.query))
+        elif parsed.path == "/api/admin/devices":
+            self._json(HTTPStatus.OK, {"items": self.server.monitor_repository.list_devices()})
         elif parsed.path in STATIC_FILES:
             self._static(STATIC_FILES[parsed.path])
         else:
@@ -126,11 +135,17 @@ class LogRequestHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.CREATED, rule.to_dict())
         elif parsed.path == "/api/admin/ip-intel/lookup":
             self._lookup_ip_intel()
+        elif parsed.path == "/api/admin/devices":
+            self._save_device()
         else:
             self._error(HTTPStatus.NOT_FOUND, "not_found", "Resource not found")
 
     def do_PUT(self) -> None:
         parsed = urlsplit(self.path)
+        device_match = _DEVICE_PATH.fullmatch(parsed.path)
+        if device_match:
+            self._save_device(int(device_match.group(1)))
+            return
         payload = self._read_json()
         if payload is _INVALID_JSON:
             return
@@ -168,6 +183,13 @@ class LogRequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         parsed = urlsplit(self.path)
+        device_match = _DEVICE_PATH.fullmatch(parsed.path)
+        if device_match:
+            if self.server.monitor_repository.delete(int(device_match.group(1))):
+                self._json(HTTPStatus.OK, {"deleted": True})
+            else:
+                self._error(HTTPStatus.NOT_FOUND, "not_found", "Device not found")
+            return
         match = _RULE_PATH.match(parsed.path)
         if not match:
             self._error(HTTPStatus.NOT_FOUND, "not_found", "Resource not found")
@@ -176,6 +198,22 @@ class LogRequestHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "not_found", "Alert rule not found")
             return
         self._json(HTTPStatus.OK, {"deleted": True})
+
+    def _save_device(self, device_id: int | None = None) -> None:
+        payload = self._read_json()
+        if payload is _INVALID_JSON:
+            return
+        try:
+            values = validate_monitor(payload)
+            repository = self.server.monitor_repository
+            device = repository.create(values) if device_id is None else repository.update(device_id, values)
+        except MonitorValidationError as exc:
+            self._error(HTTPStatus.UNPROCESSABLE_ENTITY, "validation", str(exc))
+            return
+        if device is None:
+            self._error(HTTPStatus.NOT_FOUND, "not_found", "Device not found")
+        else:
+            self._json(HTTPStatus.CREATED if device_id is None else HTTPStatus.OK, device)
 
     def _ingest_logs(self) -> None:
         if not self._authorized():

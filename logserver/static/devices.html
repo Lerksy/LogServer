@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Devices · LogServer</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/manage.css">
+    <link rel="stylesheet" href="/devices.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div><h1>Devices</h1><p>Network availability</p></div>
+      </div>
+      <nav class="manage-nav" aria-label="LogServer pages">
+        <a class="back-link" href="/manage">Alert settings</a>
+        <a class="back-link" href="/">Live logs</a>
+      </nav>
+    </header>
+    <main class="manage-main">
+      <section class="settings-card monitor-intro">
+        <div><span class="eyebrow">ICMP monitoring</span><h2>Know when your devices go offline</h2>
+          <p>Ping devices at a regular interval and notify your Telegram channel when their state changes.
+            The first confirmed state sets a silent baseline. Devices must respond to ICMP echo requests.</p></div>
+        <a id="telegramStatus" class="back-link" href="/manage">Checking Telegram…</a>
+      </section>
+      <div class="rules-layout">
+        <section class="rules-sidebar" aria-label="Monitored devices">
+          <div class="section-heading compact"><div><span class="eyebrow">Targets</span><h2 id="deviceCount">Devices</h2></div>
+            <button id="newDevice" type="button" class="icon-button" aria-label="Add device">+</button></div>
+          <div id="deviceList" class="rule-list"></div>
+          <div id="noDevices" class="no-rules">Add a device to start monitoring your network.</div>
+          <p id="refreshStatus" class="refresh-status" role="status">Refreshing every 5 seconds</p>
+        </section>
+        <section class="rule-editor">
+          <form id="deviceForm">
+            <div class="editor-header"><div><span id="editorMode" class="eyebrow">New device</span><h2 id="editorTitle">Add a device</h2></div>
+              <label class="switch"><input id="enabled" type="checkbox" checked><span></span><em>Enabled</em></label></div>
+            <div class="field-grid">
+              <label class="field"><span>Device name</span><input id="deviceName" required maxlength="100" placeholder="Kitchen access point" autocomplete="off"></label>
+              <label class="field"><span>IP address</span><input id="address" required maxlength="64" placeholder="192.168.88.2" autocomplete="off" spellcheck="false"><small>IPv4 or IPv6; reachable from the LogServer host.</small></label>
+              <label class="field"><span>Ping interval, seconds</span><input id="interval" type="number" required min="5" max="86400" value="30"></label>
+              <label class="field"><span>Reply timeout, seconds</span><input id="timeout" type="number" required min="1" max="10" value="2"></label>
+              <label class="field"><span>Failures before offline</span><input id="failures" type="number" required min="1" max="20" value="3"><small>Consecutive missed replies before confirming an outage.</small></label>
+              <label class="field"><span>Successes before online</span><input id="successes" type="number" required min="1" max="20" value="2"><small>Consecutive replies before confirming recovery.</small></label>
+              <div class="notification-options wide">
+                <label><input id="notifyOffline" type="checkbox" checked> Notify when offline</label>
+                <label><input id="notifyOnline" type="checkbox" checked> Notify when online</label>
+              </div>
+              <label class="field wide"><span>Additional Telegram chat IDs <i>optional copies</i></span>
+                <textarea id="additionalChatIds" rows="2" placeholder="One per line, or comma separated"></textarea>
+                <small>Uses the bot token and primary chat saved in <a href="/manage">Alert settings</a>.</small></label>
+              <label class="field wide"><span>Notification template</span>
+                <textarea id="template" class="code-input" rows="5" required maxlength="2000"></textarea>
+                <small>Plain text. Fields: <code>{icon}</code> <code>{name}</code> <code>{address}</code>
+                  <code>{status}</code> <code>{previous_status}</code> <code>{time}</code> <code>{latency_ms}</code>.
+                  Time uses the server's configured timezone.</small></label>
+            </div>
+            <div id="runtime" class="runtime-status" aria-live="polite" hidden></div>
+            <div class="form-actions editor-actions">
+              <button class="primary-button" type="submit" aria-keyshortcuts="Control+S Meta+S">Save device</button>
+              <button id="resetDevice" class="secondary-button" type="button">Reset</button>
+              <button id="deleteDevice" class="danger-button" type="button" hidden>Delete device</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </main>
+    <div id="toast" class="toast" role="status" hidden></div>
+    <script src="/devices.js" defer></script>
+  </body>
+</html>
